@@ -140,6 +140,8 @@ async def start_events(
     reserved target names — ``pipeline`` is registered only when a pipeline
     runner is supplied — and an extra runner that uses one raises
     :class:`TriggerRegistrationError` before any storage or schedule write.
+    A trigger that declares ``emits.coding`` requires a ``coding`` extra
+    runner; boot fails before any storage write when it is missing.
 
     ``decision_binding`` is the optional fleet-scoped binding resolved by the
     composition root for ``events.decision.point``.  It is used only when both
@@ -160,6 +162,7 @@ async def start_events(
     if pipeline_runner is not None:
         registered_targets.add("pipeline")
     _check_extra_job_runners(extra_job_runners, registered=registered_targets)
+    _check_coding_trigger_runner(events_config, extra_job_runners=extra_job_runners)
 
     runtime = EventsRuntime(enabled=True)
     runtime.decision_binding = _activate_event_decision(events_config, decision_binding)
@@ -426,6 +429,26 @@ def _check_extra_job_runners(
         else:
             continue
         raise TriggerRegistrationError(f"extra_job_runners cannot use target {target!r}: {reason}")
+
+
+def _check_coding_trigger_runner(
+    cfg: OrchidEventsConfig,
+    *,
+    extra_job_runners: Mapping[str, OrchidJobRunner] | None,
+) -> None:
+    """Refuse a coding trigger when no coding runner was injected.
+
+    The library cannot build the runner itself, so a coding target without one
+    would fail at first fire; fail before any storage or schedule write instead.
+    """
+    if extra_job_runners is not None and "coding" in extra_job_runners:
+        return
+    for trigger in cfg.triggers:
+        if trigger.emits.coding is not None:
+            raise TriggerRegistrationError(
+                f"trigger {trigger.id!r} targets coding but no 'coding' job runner "
+                "was supplied; register one through extra_job_runners"
+            )
 
 
 def _build_runner(
