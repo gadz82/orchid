@@ -19,7 +19,7 @@ from orchid_ai.config.schema_events import OrchidEventsConfig, OrchidProcessorCo
 from orchid_ai.core.events.errors import JobRunnerError, TriggerRegistrationError
 from orchid_ai.core.events.job import JobRun, JobSpec, JobStatus
 from orchid_ai.core.events.runner import OrchidJobRunner
-from orchid_ai.events.bootstrap import _build_runner, start_events
+from orchid_ai.events.bootstrap import _build_runner, start_events, stop_events
 from orchid_ai.events.runners.dispatch_runner import DispatchJobRunner
 
 
@@ -219,8 +219,19 @@ def test_extra_runner_cannot_replace_a_registered_pipeline_runner() -> None:
         )
 
 
+@pytest.mark.parametrize(
+    ("target", "supply_pipeline_runner", "reason"),
+    [
+        ("agent", False, "already registered"),
+        ("pipeline", False, "reserved target name"),
+        ("pipeline", True, "already registered"),
+    ],
+)
 async def test_start_events_rejects_a_duplicate_extra_runner_before_storage(
     monkeypatch: pytest.MonkeyPatch,
+    target: str,
+    supply_pipeline_runner: bool,
+    reason: str,
 ) -> None:
     storage_builder = AsyncMock()
     monkeypatch.setattr("orchid_ai.events.bootstrap._build_storage", storage_builder)
@@ -235,14 +246,60 @@ async def test_start_events_rejects_a_duplicate_extra_runner_before_storage(
         ],
     )
 
-    with pytest.raises(TriggerRegistrationError, match="already registered"):
+    with pytest.raises(TriggerRegistrationError) as exc_info:
         await start_events(
             events_config=config,
             chat_storage=None,
             identity_resolver=None,
             session_warmer=None,
             known_agents=set(),
-            extra_job_runners={"agent": _StubJobRunner()},
+            pipeline_runner=_StubPipelineRunner() if supply_pipeline_runner else None,
+            extra_job_runners={target: _StubJobRunner()},
         )
 
+    message = str(exc_info.value)
+    assert f"cannot use target {target!r}" in message
+    assert reason in message
     storage_builder.assert_not_awaited()
+
+
+async def test_start_events_accepts_a_valid_coding_extra_runner() -> None:
+    coding = _StubJobRunner()
+    config = OrchidEventsConfig(
+        enabled=True,
+        processors=[
+            OrchidProcessorConfig(
+                class_path="orchid_ai.events.processors.asyncio_pool.AsyncioWorkerPoolProcessor",
+                poll_interval_ms=10_000,
+                drain_timeout_seconds=0.1,
+            )
+        ],
+    )
+
+    runtime = await start_events(
+        events_config=config,
+        chat_storage=None,
+        identity_resolver=None,
+        session_warmer=None,
+        known_agents=set(),
+        extra_job_runners={"coding": coding},
+    )
+    try:
+        runner = runtime.processor._job_runner
+        assert isinstance(runner, DispatchJobRunner)
+
+        coding_run = _run(target="coding", coding_input={"goal": "Add tests"})
+        await runner.run(coding_run, auth=object())
+
+        assert coding.calls != []
+        assert coding_run.status == JobStatus.SUCCEEDED
+        assert coding_run.result == {"target": "coding"}
+
+        agent_run = _run()
+        await runner.run(agent_run, auth=object())
+
+        assert agent_run.status == JobStatus.SUCCEEDED
+        assert agent_run.result is not None
+        assert "[bloom-default-invoker]" in agent_run.result["final_response"]
+    finally:
+        await stop_events(runtime)

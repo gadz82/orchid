@@ -416,12 +416,15 @@ def _check_extra_job_runners(
     simply not in use for this composition.
     """
     for target in extra_job_runners or {}:
-        if target not in _RESERVED_JOB_TARGETS:
-            continue
+        # The registered set wins over the reserved constant so a future
+        # built-in target gets the clearer "already registered" diagnosis
+        # without having to update this module in two places.
         if target in registered:
             reason = f"the built-in {target!r} runner is already registered"
-        else:
+        elif target in _RESERVED_JOB_TARGETS:
             reason = f"{target!r} is a reserved target name"
+        else:
+            continue
         raise TriggerRegistrationError(f"extra_job_runners cannot use target {target!r}: {reason}")
 
 
