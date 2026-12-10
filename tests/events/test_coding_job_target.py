@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import uuid as _uuid
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -140,10 +141,25 @@ async def test_unknown_target_still_fails_terminally() -> None:
     assert run.finished_at is not None
 
 
-def test_coding_only_extra_runner_builds_the_dispatch_runner() -> None:
-    runner = _build_runner(chat_storage=None, extra_job_runners={"coding": _StubJobRunner()})
-
+async def test_coding_only_extra_runner_builds_the_dispatch_runner() -> None:
+    coding = _StubJobRunner()
+    runner = _build_runner(chat_storage=None, extra_job_runners={"coding": coding})
     assert isinstance(runner, DispatchJobRunner)
+    auth = object()
+
+    coding_run = _run(target="coding", coding_input={"goal": "Add tests"})
+    await runner.run(coding_run, auth=auth)
+
+    assert coding.calls == [auth]
+    assert coding_run.status == JobStatus.SUCCEEDED
+    assert coding_run.result == {"target": "coding"}
+
+    agent_run = _run()
+    await runner.run(agent_run, auth=auth)
+
+    assert agent_run.status == JobStatus.SUCCEEDED
+    assert agent_run.result is not None
+    assert "[bloom-default-invoker]" in agent_run.result["final_response"]
 
 
 async def test_extra_runner_adds_a_target_without_changing_agent_or_pipeline() -> None:
@@ -178,13 +194,36 @@ async def test_extra_runner_adds_a_target_without_changing_agent_or_pipeline() -
     assert pipeline.calls[0]["mode"] == "bloom"
 
 
-@pytest.mark.parametrize("target", ["agent", "pipeline"])
-def test_extra_runner_cannot_replace_a_builtin_target(target: str) -> None:
-    with pytest.raises(TriggerRegistrationError, match=f"cannot register target {target!r}"):
+@pytest.mark.parametrize(
+    ("target", "reason"),
+    [
+        ("agent", "already registered"),
+        ("pipeline", "reserved target name"),
+    ],
+)
+def test_extra_runner_cannot_use_a_reserved_target(target: str, reason: str) -> None:
+    with pytest.raises(TriggerRegistrationError) as exc_info:
         _build_runner(chat_storage=None, extra_job_runners={target: _StubJobRunner()})
 
+    message = str(exc_info.value)
+    assert f"cannot use target {target!r}" in message
+    assert reason in message
 
-async def test_start_events_rejects_a_duplicate_extra_runner_target() -> None:
+
+def test_extra_runner_cannot_replace_a_registered_pipeline_runner() -> None:
+    with pytest.raises(TriggerRegistrationError, match="already registered"):
+        _build_runner(
+            chat_storage=None,
+            pipeline_runner=_StubPipelineRunner(),
+            extra_job_runners={"pipeline": _StubJobRunner()},
+        )
+
+
+async def test_start_events_rejects_a_duplicate_extra_runner_before_storage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    storage_builder = AsyncMock()
+    monkeypatch.setattr("orchid_ai.events.bootstrap._build_storage", storage_builder)
     config = OrchidEventsConfig(
         enabled=True,
         processors=[
@@ -196,7 +235,7 @@ async def test_start_events_rejects_a_duplicate_extra_runner_target() -> None:
         ],
     )
 
-    with pytest.raises(TriggerRegistrationError, match="cannot register target 'agent'"):
+    with pytest.raises(TriggerRegistrationError, match="already registered"):
         await start_events(
             events_config=config,
             chat_storage=None,
@@ -205,3 +244,5 @@ async def test_start_events_rejects_a_duplicate_extra_runner_target() -> None:
             known_agents=set(),
             extra_job_runners={"agent": _StubJobRunner()},
         )
+
+    storage_builder.assert_not_awaited()

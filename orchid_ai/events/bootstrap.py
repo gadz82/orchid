@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import logging
 import os
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -66,9 +66,10 @@ from orchid_ai.utils import import_class
 
 _logger = logging.getLogger(__name__)
 
-# The built-in targets own their runner construction; the extra-runner hook
-# may add targets but must never shadow these two.
-_BUILTIN_JOB_TARGETS: frozenset[str] = frozenset({"agent", "pipeline"})
+# Reserved target names: ``agent`` always has a runner, ``pipeline`` only when
+# the composition root supplies one. The extra-runner hook may add targets but
+# never take these names.
+_RESERVED_JOB_TARGETS: frozenset[str] = frozenset({"agent", "pipeline"})
 
 
 @dataclass
@@ -135,9 +136,10 @@ async def start_events(
 
     ``extra_job_runners`` adds targets to the dispatcher after ``agent`` and
     ``pipeline``.  It is the injection point that keeps the library unaware of
-    the package that owns a custom runner.  A key that collides with a built-in
-    target raises :class:`TriggerRegistrationError` at boot: the mapping may
-    add targets but never replace ``agent`` or ``pipeline``.
+    the package that owns a custom runner.  ``agent`` and ``pipeline`` are
+    reserved target names — ``pipeline`` is registered only when a pipeline
+    runner is supplied — and an extra runner that uses one raises
+    :class:`TriggerRegistrationError` before any storage or schedule write.
 
     ``decision_binding`` is the optional fleet-scoped binding resolved by the
     composition root for ``events.decision.point``.  It is used only when both
@@ -151,6 +153,13 @@ async def start_events(
     """
     if events_config is None or not events_config.enabled:
         return EventsRuntime(enabled=False)
+
+    # Reject bad extra-runner keys before the boot path creates storage or
+    # writes trigger versions and schedules.
+    registered_targets = {"agent"}
+    if pipeline_runner is not None:
+        registered_targets.add("pipeline")
+    _check_extra_job_runners(extra_job_runners, registered=registered_targets)
 
     runtime = EventsRuntime(enabled=True)
     runtime.decision_binding = _activate_event_decision(events_config, decision_binding)
@@ -395,6 +404,27 @@ async def _build_queue(cfg: OrchidEventsConfig, *, storage: Any) -> OrchidSignal
     return instance
 
 
+def _check_extra_job_runners(
+    extra_job_runners: Mapping[str, OrchidJobRunner] | None,
+    *,
+    registered: Collection[str],
+) -> None:
+    """Reject extra-runner keys that name a reserved target.
+
+    ``registered`` names the reserved targets that already have a runner, so
+    the error distinguishes an actual replacement from a reserved name that is
+    simply not in use for this composition.
+    """
+    for target in extra_job_runners or {}:
+        if target not in _RESERVED_JOB_TARGETS:
+            continue
+        if target in registered:
+            reason = f"the built-in {target!r} runner is already registered"
+        else:
+            reason = f"{target!r} is a reserved target name"
+        raise TriggerRegistrationError(f"extra_job_runners cannot use target {target!r}: {reason}")
+
+
 def _build_runner(
     *,
     chat_storage: Any,
@@ -417,10 +447,10 @@ def _build_runner(
     target.
 
     ``extra_job_runners`` registers additional targets after ``agent`` and
-    ``pipeline``.  A key that names a built-in target is rejected at boot: the
-    mapping may add targets but never replace the built-in ones.  The
-    dispatcher is built when any non-agent target exists; agent-only
-    deployments keep the previous bare-runner path.
+    ``pipeline``.  Reserved target names are rejected: ``agent`` is always
+    registered, ``pipeline`` only when a pipeline runner is supplied, and an
+    extra runner may use neither.  The dispatcher is built when any non-agent
+    target exists; agent-only deployments keep the previous bare-runner path.
     """
     from orchid_ai.events.runners.graph_runner import GraphJobRunner
 
@@ -443,12 +473,9 @@ def _build_runner(
 
         runners["pipeline"] = PipelineJobRunner(pipeline_runner=pipeline_runner, chat_storage=chat_storage)
 
+    # Defence in depth: start_events already validated the keys before boot.
+    _check_extra_job_runners(extra_job_runners, registered=runners)
     for target, runner in (extra_job_runners or {}).items():
-        if target in _BUILTIN_JOB_TARGETS:
-            raise TriggerRegistrationError(
-                f"extra_job_runners cannot register target {target!r}: "
-                f"the events bootstrap owns the built-in {target!r} target"
-            )
         runners[target] = runner
 
     if len(runners) == 1:
