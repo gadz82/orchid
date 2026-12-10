@@ -89,10 +89,14 @@ class JobSpec:
     # Mutually exclusive with service-account identity (enforced at
     # schema + registry time).
     proactive_chat: bool = False
-    target: Literal["agent", "pipeline"] = "agent"
+    target: Literal["agent", "pipeline", "coding"] = "agent"
     pipeline_name: str | None = None
     pipeline_input: dict[str, Any] | None = None
     persist_graph: bool = False
+    # A coding job carries the trigger-mapped task input on its first attempt
+    # and the run id on a resume attempt; both stay ``None`` for other targets.
+    coding_input: dict[str, Any] | None = None
+    coding_run_id: str | None = None
 
 
 @dataclass(slots=True)
