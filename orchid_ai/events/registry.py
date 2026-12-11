@@ -569,10 +569,32 @@ def _render_coding_input(
             )
         acceptance = list(value)
     return _normalise_json(
-        {"goal": goal, "acceptance": acceptance, "base_ref": coding.base_ref},
+        _coding_input_payload(goal, acceptance, coding.base_ref, signal=signal, trigger_id=trigger_id),
         trigger_id=trigger_id,
         label="coding input",
     )
+
+
+def _coding_input_payload(
+    goal: str,
+    acceptance: list[str],
+    base_ref: str,
+    *,
+    signal: Signal,
+    trigger_id: str,
+) -> dict[str, Any]:
+    # The facade generates the run id and needs the same id back from the signal;
+    # re-deriving one here would split one submission into two run identities.
+    payload: dict[str, Any] = {"goal": goal, "acceptance": acceptance, "base_ref": base_ref}
+    run_id = signal.payload.get("run_id")
+    if run_id is None:
+        return payload
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise TriggerMatchError(
+            f"trigger {trigger_id!r} coding.task.requested payload.run_id must be a non-empty string when present"
+        )
+    payload["run_id"] = run_id
+    return payload
 
 
 def _resolve_coding_expression(
