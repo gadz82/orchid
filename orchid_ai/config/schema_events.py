@@ -205,6 +205,7 @@ def _validate_input_templates(value: Any, path: str) -> None:
             _validate_input_templates(item, f"{path}[{index}]")
 
 
+# ORCHID-MEM: 01a26996-30fb-7230-820b-f726056717ad — Trigger payload schema for the coding target; additive and strict.
 class OrchidTriggerCodingConfig(BaseModel):
     """Coding emit target: map a signal into the coding job input.
 
