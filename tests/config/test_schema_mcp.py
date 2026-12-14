@@ -34,6 +34,14 @@ def test_stdio_requires_a_non_empty_command() -> None:
     assert "command" in str(excinfo.value)
 
 
+@pytest.mark.parametrize("command", [[], [""], ["python", "\x00"]])
+def test_stdio_refuses_an_empty_or_nul_command(command: list[str]) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        OrchidMCPServerConfig(name="local", transport="stdio", command=command)
+
+    assert excinfo.value.errors()[0]["loc"] == ("command",)
+
+
 def test_stdio_refuses_a_url() -> None:
     with pytest.raises(ValidationError) as excinfo:
         OrchidMCPServerConfig(name="local", transport="stdio", url=URL, command=["python"])

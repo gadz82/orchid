@@ -13,7 +13,10 @@ from orchid_ai.core.state import OrchidAuthContext
 from orchid_ai.mcp import MCPStdioClient, MCPStdioRefusedError
 
 SERVER = """\
-from mcp.server.mcpserver import MCPServer
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
 
 mcp = MCPServer("echo")
 
@@ -37,7 +40,10 @@ def _client() -> MCPStdioClient:
 
 SERVER_WITH_PID = """\
 import os
-from mcp.server.mcpserver import MCPServer
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
 
 with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
     handle.write(str(os.getpid()))
@@ -55,7 +61,10 @@ mcp.run(transport="stdio")
 
 SERVER_ENV = """\
 import os
-from mcp.server.mcpserver import MCPServer
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
 
 mcp = MCPServer("env")
 
@@ -72,7 +81,10 @@ mcp.run(transport="stdio")
 SERVER_SLOW = """\
 import asyncio
 import os
-from mcp.server.mcpserver import MCPServer
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
 
 with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
     handle.write(str(os.getpid()))
