@@ -1,9 +1,9 @@
 """Contract tests for the MCP transport seam.
 
-Pins the v0 wiring between ``OrchidMCPServerConfig.transport`` and
-``StreamableHttpMCPClient._connect`` so the v1 stdio work can be reviewed
-against a fixed contract.  The transport entry points are replaced with
-sentinels, so nothing here opens a network connection.
+Pins the v1 wiring between ``OrchidMCPServerConfig.transport``, the runtime
+factory and the transport clients, including the typed unknown-transport error
+and the declared stdio selection.  The HTTP transport entry points are replaced
+with sentinels, so nothing here opens a network connection.
 """
 
 from __future__ import annotations
@@ -143,11 +143,12 @@ class TestUnknownTransport:
                 "orchid_ai.mcp.client.streamablehttp_client", return_value=_raising_context("streamable_http")
             ) as http,
             patch("orchid_ai.mcp.client.sse_client", return_value=_raising_context("sse")) as sse,
-            pytest.raises(MCPTransportError, match="transport"),
+            pytest.raises(MCPTransportError, match="transport") as excinfo,
         ):
             client = StreamableHttpMCPClient(URL, transport="websocket", auth_mode="none")
             async with client._connect(_auth()):
                 pytest.fail("_connect reached the ClientSession handshake")
 
+        assert excinfo.value.code == "mcp_transport_invalid"
         http.assert_not_called()
         sse.assert_not_called()

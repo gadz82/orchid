@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import sys
+from pathlib import Path
 
 import pytest
 
@@ -32,6 +35,61 @@ def _client() -> MCPStdioClient:
     return MCPStdioClient([sys.executable, "-c", SERVER], allow_stdio=True)
 
 
+SERVER_WITH_PID = """\
+import os
+from mcp.server.mcpserver import MCPServer
+
+with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+
+mcp = MCPServer("echo")
+
+
+@mcp.tool()
+def echo(text: str) -> str:
+    return text
+
+
+mcp.run(transport="stdio")
+"""
+
+SERVER_ENV = """\
+import os
+from mcp.server.mcpserver import MCPServer
+
+mcp = MCPServer("env")
+
+
+@mcp.tool()
+def has_secret() -> str:
+    value = os.environ.get("ORCHID_STDIO_TEST", "")
+    return "yes" if value == "stdio-env-secret-value" else "no"
+
+
+mcp.run(transport="stdio")
+"""
+
+SERVER_SLOW = """\
+import asyncio
+import os
+from mcp.server.mcpserver import MCPServer
+
+with open(os.environ["PID_FILE"], "w", encoding="utf-8") as handle:
+    handle.write(str(os.getpid()))
+
+mcp = MCPServer("slow")
+
+
+@mcp.tool()
+async def slow() -> str:
+    await asyncio.sleep(60)
+    return "never"
+
+
+mcp.run(transport="stdio")
+"""
+
+
 @pytest.mark.asyncio
 async def test_stdio_round_trip_lists_and_calls_a_tool() -> None:
     client = _client()
@@ -52,18 +110,55 @@ async def test_stdio_is_a_declared_process_only() -> None:
     assert caught.value.code == "mcp_stdio_refused"
 
 
+@pytest.mark.asyncio
+async def test_the_child_process_is_stopped_after_the_session(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    client = MCPStdioClient(
+        [sys.executable, "-c", SERVER_WITH_PID],
+        {"PID_FILE": str(pid_file)},
+        allow_stdio=True,
+    )
+
+    await client.call_tool("echo", {"text": "bye"}, _auth())
+
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)
+
+
 def test_a_missing_or_empty_command_is_refused() -> None:
     with pytest.raises(ValueError, match="command"):
         MCPStdioClient([], allow_stdio=True)
 
 
 @pytest.mark.asyncio
-async def test_the_stdio_environment_is_passed_without_logging() -> None:
+async def test_the_declared_environment_reaches_the_child_without_logging(caplog: pytest.LogCaptureFixture) -> None:
+    secret = "stdio-env-secret-value"
     client = MCPStdioClient(
-        [sys.executable, "-c", "import os; print(os.environ.get('ORCHID_STDIO_TEST', ''))"],
-        {"ORCHID_STDIO_TEST": "value"},
+        [sys.executable, "-c", SERVER_ENV],
+        {"ORCHID_STDIO_TEST": secret},
+        allow_stdio=True,
+    )
+    caplog.set_level(logging.DEBUG)
+
+    result = await client.call_tool("has_secret", {}, _auth())
+
+    assert result.content == [{"type": "text", "text": "yes"}]
+    assert secret not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_a_timed_out_tool_stops_the_child(tmp_path: Path) -> None:
+    pid_file = tmp_path / "pid"
+    client = MCPStdioClient(
+        [sys.executable, "-c", SERVER_SLOW],
+        {"PID_FILE": str(pid_file)},
         allow_stdio=True,
     )
 
-    assert client.command[0] == sys.executable
-    assert client._env == {"ORCHID_STDIO_TEST": "value"}
+    with pytest.raises(TimeoutError):
+        await client.call_tool("slow", {}, _auth(), timeout=0.5)
+
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    with pytest.raises(ProcessLookupError):
+        os.kill(pid, 0)

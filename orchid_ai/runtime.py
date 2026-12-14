@@ -247,7 +247,7 @@ class OrchidRuntime:
         registration_store: OrchidMCPClientRegistrationStore | None = None,
         allowed_passthrough_hosts: list[str] | None = None,
     ) -> OrchidMCPClient:
-        """Create a ``StreamableHttpMCPClient`` from the server config.
+        """Create the configured MCP client (HTTP/SSE or declared stdio).
 
         Override in a subclass to change the default transport / client
         without having to supply a full ``mcp_client_factory`` callable.

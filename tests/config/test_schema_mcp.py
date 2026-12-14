@@ -73,3 +73,23 @@ def test_allow_stdio_is_not_implied_by_command() -> None:
     config = OrchidMCPServerConfig(name="local", transport="stdio", command=["python"])
 
     assert config.allow_stdio is False
+
+
+@pytest.mark.parametrize("transport", ["streamable_http", "sse"])
+def test_allow_stdio_is_refused_for_http_transports(transport: str) -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        OrchidMCPServerConfig(name="remote", transport=transport, url=URL, allow_stdio=True)
+
+    assert excinfo.value.errors()[0]["loc"] == ("allow_stdio",)
+
+
+def test_stdio_does_not_accept_http_auth() -> None:
+    with pytest.raises(ValidationError) as excinfo:
+        OrchidMCPServerConfig(
+            name="local",
+            transport="stdio",
+            command=["python"],
+            auth={"mode": "oauth"},
+        )
+
+    assert excinfo.value.errors()[0]["loc"] == ("auth",)

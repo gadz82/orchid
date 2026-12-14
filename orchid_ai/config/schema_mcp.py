@@ -190,6 +190,22 @@ class OrchidMCPServerConfig(BaseModel):
             raise ValueError("env is only valid for stdio servers")
         return value
 
+    @field_validator("allow_stdio")
+    @classmethod
+    def _validate_allow_stdio_for_transport(cls, value: bool, info: Any) -> bool:
+        transport = info.data.get("transport", "streamable_http")
+        if transport != "stdio" and value:
+            raise ValueError("allow_stdio is only valid for stdio servers")
+        return value
+
+    @field_validator("auth")
+    @classmethod
+    def _validate_auth_for_transport(cls, value: OrchidMCPAuthConfig, info: Any) -> OrchidMCPAuthConfig:
+        transport = info.data.get("transport", "streamable_http")
+        if transport == "stdio" and value.mode != "none":
+            raise ValueError("stdio servers do not use HTTP auth; set auth.mode to 'none'")
+        return value
+
     @model_validator(mode="before")
     @classmethod
     def _handle_wildcards(cls, data: Any) -> Any:
