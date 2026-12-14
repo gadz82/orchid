@@ -1,0 +1,90 @@
+"""MCP client over newline-delimited JSON-RPC on a declared child process.
+
+Stdio is deliberately a declared executable only: there is no shell, no
+dynamic discovery and no implicit permission. The ``allow_stdio`` flag is the
+operator's explicit grant. The MCP SDK owns the JSON-RPC framing, process
+lifecycle and bounded shutdown; stderr is redirected to ``os.devnull`` so a
+noisy server cannot grow an in-process buffer. The capability cache and tool
+surface are inherited from :class:`StreamableHttpMCPClient`, so callers see the
+same client contract for every transport.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+from collections.abc import AsyncGenerator, Mapping, Sequence
+from contextlib import asynccontextmanager
+
+from mcp import ClientSession
+from mcp.client.stdio import StdioServerParameters, stdio_client
+
+from ..core.state import OrchidAuthContext
+from .client import StreamableHttpMCPClient
+from .errors import MCPStdioRefusedError
+
+__all__ = ["MCPStdioClient"]
+
+
+# ORCHID-MEM: 01a274a6-d0a2-7e06-ab3c-c5bb4dd61251 — Declared stdio MCP transport with explicit allow, bounded stderr and the shared client contract.
+class MCPStdioClient(StreamableHttpMCPClient):
+    """Run one declared MCP server over stdio and expose the shared client API."""
+
+    def __init__(
+        self,
+        command: Sequence[str],
+        env: Mapping[str, str] | None = None,
+        *,
+        allow_stdio: bool = False,
+        server_name: str = "stdio",
+        timeout: float = 30.0,
+    ) -> None:
+        if not allow_stdio:
+            raise MCPStdioRefusedError(
+                f"MCP stdio server {server_name!r} requires allow_stdio=true; "
+                "declare the executable explicitly before using it"
+            )
+        argv = tuple(str(part) for part in command)
+        if not argv or any(not part or "\x00" in part for part in argv):
+            raise ValueError("stdio command must be a non-empty sequence without NUL bytes")
+        self._command = argv
+        self._env = {str(key): str(value) for key, value in (env or {}).items()}
+        self._timeout = timeout
+        super().__init__("", server_type="local", transport="stdio", server_name=server_name, auth_mode="none")
+
+    @property
+    def command(self) -> tuple[str, ...]:
+        return self._command
+
+    @asynccontextmanager
+    async def _connect(
+        self,
+        auth: OrchidAuthContext,
+        *,
+        timeout: float | None = None,
+    ) -> AsyncGenerator[ClientSession, None]:
+        """Spawn the declared process, initialize the session and stop it on exit."""
+
+        del auth  # stdio is a local process and has no HTTP bearer token
+        effective_timeout = self._timeout if timeout is None else timeout
+        params = StdioServerParameters(
+            command=self._command[0],
+            args=list(self._command[1:]),
+            env=self._env or None,
+        )
+        async with asyncio.timeout(effective_timeout):
+            # ``stdio_client`` needs a file object with a descriptor; opening
+            # /dev/null is synchronous and does not block on the child process.
+            with open(os.devnull, "w", encoding="utf-8") as stderr:  # noqa: ASYNC230
+                async with (
+                    stdio_client(params, errlog=stderr) as (read_stream, write_stream),
+                    ClientSession(read_stream, write_stream) as session,
+                ):
+                    await session.initialize()
+                    yield session
+
+    async def _resolve_auth_headers(self, auth: OrchidAuthContext) -> dict[str, str]:
+        """Stdio has no HTTP headers; keep the inherited API harmless."""
+
+        del auth
+        return {}

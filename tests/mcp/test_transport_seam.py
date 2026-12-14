@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from orchid_ai.config.schema import OrchidMCPServerConfig
 from orchid_ai.core.state import OrchidAuthContext
+from orchid_ai.mcp import MCPStdioClient, MCPStdioRefusedError, MCPTransportError
 from orchid_ai.mcp.client import StreamableHttpMCPClient
 from orchid_ai.runtime import OrchidRuntime
 
@@ -114,33 +115,39 @@ class TestConfigTransport:
         assert client.server_url == URL
         assert client._transport == transport
 
-    def test_stdio_is_rejected_naming_the_field_and_allowed_values(self) -> None:
-        with pytest.raises(ValidationError) as excinfo:
-            OrchidMCPServerConfig(name="server", transport="stdio", url=URL)
+    def test_stdio_is_accepted_with_a_declared_command(self) -> None:
+        config = OrchidMCPServerConfig(
+            name="local",
+            transport="stdio",
+            command=["python", "-m", "server"],
+            allow_stdio=True,
+        )
 
-        message = str(excinfo.value)
-        assert excinfo.value.errors()[0]["loc"] == ("transport",)
-        assert "transport" in message
-        assert "streamable_http" in message
-        assert "sse" in message
+        client = OrchidRuntime.default_mcp_client_factory(config)
+
+        assert isinstance(client, MCPStdioClient)
+        assert client.command == ("python", "-m", "server")
+
+    def test_stdio_is_refused_without_the_explicit_allow(self) -> None:
+        config = OrchidMCPServerConfig(name="local", transport="stdio", command=["python", "-m", "server"])
+
+        with pytest.raises(MCPStdioRefusedError):
+            OrchidRuntime.default_mcp_client_factory(config)
 
 
 class TestUnknownTransport:
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "FINDING (v0): StreamableHttpMCPClient accepts any transport string and "
-            "_connect silently falls through to streamable_http; no typed error is "
-            "raised before the connection attempt."
-        ),
-    )
     @pytest.mark.asyncio
     async def test_unknown_transport_raises_before_connecting(self) -> None:
         with (
-            patch("orchid_ai.mcp.client.streamablehttp_client", return_value=_raising_context("streamable_http")),
-            patch("orchid_ai.mcp.client.sse_client", return_value=_raising_context("sse")),
-            pytest.raises(ValueError, match="transport"),
+            patch(
+                "orchid_ai.mcp.client.streamablehttp_client", return_value=_raising_context("streamable_http")
+            ) as http,
+            patch("orchid_ai.mcp.client.sse_client", return_value=_raising_context("sse")) as sse,
+            pytest.raises(MCPTransportError, match="transport"),
         ):
             client = StreamableHttpMCPClient(URL, transport="websocket", auth_mode="none")
             async with client._connect(_auth()):
                 pytest.fail("_connect reached the ClientSession handshake")
+
+        http.assert_not_called()
+        sse.assert_not_called()
