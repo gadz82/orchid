@@ -14,6 +14,50 @@
 
 <!-- version list -->
 
+## v1.14.0 (2026-12-14)
+
+### Bug Fixes
+
+- **events**: Ignore LangChain-generated message ids
+  ([`fe2d68a`](https://github.com/gadz82/orchid/commit/fe2d68a07516402359f442e7763a64baf65b6ee7))
+
+- **events**: Order extra runner checks and cover coding boot
+  ([`9d4d930`](https://github.com/gadz82/orchid/commit/9d4d930c84e7e853ec518acd2445934dbeeadf91))
+
+- **events**: Validate extra job runner targets before boot
+  ([`5bdab1d`](https://github.com/gadz82/orchid/commit/5bdab1d8d09a1abfa0365d18dd3d22eae9d8bfa4))
+
+### Documentation
+
+- Document the coding target seams
+  ([`29a997d`](https://github.com/gadz82/orchid/commit/29a997de4c3859bd59ceeb38cd2e30b20c89481a))
+
+- Document the data pipeline feature
+  ([`50c662f`](https://github.com/gadz82/orchid/commit/50c662fd432dd027023fa7d0f285029307544d07))
+
+- **code**: Anchor the coding trigger schema
+  ([`90bd7f4`](https://github.com/gadz82/orchid/commit/90bd7f4992fc0782ce3e0f9b5a827a79336072ee))
+
+### Features
+
+- **config**: Expose env interpolation for layered loaders
+  ([`e63e730`](https://github.com/gadz82/orchid/commit/e63e73081ea653390154079025e6cfac8c61e8ff))
+
+- **events**: Add coding emit targets to triggers
+  ([`4960318`](https://github.com/gadz82/orchid/commit/4960318c714f5bd4964f3b2606cb3dfb05c52470))
+
+- **events**: Add coding job target and extra job runners
+  ([`84ab8bf`](https://github.com/gadz82/orchid/commit/84ab8bf89380a2fb45e7794ed7bc9516d9a8f3e5))
+
+- **events**: Keep the submitted run id in coding input
+  ([`22af29d`](https://github.com/gadz82/orchid/commit/22af29d797dc01d816a5f40207910e0fd29d0298))
+
+### Testing
+
+- **mcp**: Pin v0 transport seam contract
+  ([`4b2d75f`](https://github.com/gadz82/orchid/commit/4b2d75f7b9f94d680381f2e1e34a1a2e3c0f7e99))
+
+
 ## v1.13.0 (2026-11-20)
 
 ### Bug Fixes
