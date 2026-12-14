@@ -27,6 +27,12 @@ logger = logging.getLogger(__name__)
 _ENV_VAR_RE = re.compile(r"\$\{(\w+)(?::-([^}]*))?}")
 
 
+def interpolate_env(raw: str) -> str:
+    """Public form of the ``${VAR}`` interpolation used by config loading."""
+
+    return _interpolate_env(raw)
+
+
 def _interpolate_env(raw: str) -> str:
     """Replace ``${VAR_NAME}`` placeholders with environment variable values.
 

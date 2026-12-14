@@ -49,20 +49,26 @@ perf_logger = logging.getLogger("orchid.perf")
 
 __all__ = ["OrchidAgentExecutor", "latest_human_message_id", "turn_key"]
 
+# Newer LangChain versions mint this internal id when a message is constructed
+# without one. It is not the API's source message id, so progress cards must not
+# anchor to it.
+_LANGCHAIN_GENERATED_ID_PREFIX = "lc_"
+
 
 def latest_human_message_id(state: Mapping[str, Any]) -> str | None:
     """Return the id of the most recent ``HumanMessage`` in the state.
 
     ``None`` means the message list is empty, has no human message, or the
-    message carries no id. In-chat progress cards anchor under the message that
-    triggered the turn (§LS5), so a missing id stays ``None`` rather than
-    falling back to an unrelated message.
+    message carries no caller-assigned id. In-chat progress cards anchor under
+    the message that triggered the turn (§LS5), so a missing id stays ``None``
+    rather than falling back to an unrelated message. LangChain's generated
+    ``lc_`` ids are ignored because they do not identify the API message.
     """
     messages = state.get("messages") or []
     for message in reversed(messages):
         if isinstance(message, HumanMessage):
             mid = getattr(message, "id", None)
-            if isinstance(mid, str) and mid:
+            if isinstance(mid, str) and mid and not mid.startswith(_LANGCHAIN_GENERATED_ID_PREFIX):
                 return mid
             return None
     return None

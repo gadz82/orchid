@@ -46,6 +46,7 @@ from ..core.events.errors import (
 from ..core.events.job import JobSpec, RetryPolicy
 from ..core.events.signal import Signal
 from ..core.events.trigger import OrchidTrigger, TriggerRegistry
+from ..core.pipeline import OrchidPipelineMappingError
 
 # P-014 requires trigger inputs to share the pipeline renderer, so this is
 # the one deliberate events→pipeline import outside the Bloom runner adapter.
@@ -137,24 +138,41 @@ class _OrchidYamlTrigger(OrchidTrigger):
                 f"trigger {self.trigger_id!r} when-expression raised on signal {signal.signal_id}: {exc!r}"
             ) from exc
 
-    # ORCHID-MEM: 01a1f342-9db3-7546-b16f-2d987b39371d — Pipeline trigger target; the emit target selects the job spec shape and renders input with the pipeline mapping renderer.
+    # ORCHID-MEM: 01a1f342-9db3-7546-b16f-2d987b39371d — Emit target; the target selects the job spec shape and renders input with the pipeline mapping renderer.
     def build_job_spec(self, signal: Signal) -> JobSpec:
         identity = self.identity_claim
-        target: Literal["agent", "pipeline"] = "pipeline" if (self._config.emits.pipeline or "").strip() else "agent"
-        if target == "pipeline":
+        emits = self._config.emits
+        coding_input: dict[str, Any] | None = None
+        coding_run_id: str | None = None
+        target: Literal["agent", "pipeline", "coding"]
+        if emits.coding is not None:
+            target = "coding"
+        elif (emits.pipeline or "").strip():
+            target = "pipeline"
+        else:
+            target = "agent"
+
+        if target == "coding":
             agent_name = ""
             prompt = ""
-            pipeline_name = self._config.emits.pipeline
+            pipeline_name = None
+            pipeline_input = None
+            persist_graph = False
+            coding_input = _render_coding_input(emits, trigger_id=self.trigger_id, signal=signal)
+        elif target == "pipeline":
+            agent_name = ""
+            prompt = ""
+            pipeline_name = emits.pipeline
             pipeline_input = _render_pipeline_input(
-                self._config.emits,
+                emits,
                 trigger_id=self.trigger_id,
                 signal=signal,
             )
-            persist_graph = self._config.emits.persist_graph
+            persist_graph = emits.persist_graph
         else:
-            agent_name = self._config.emits.agent
+            agent_name = emits.agent
             prompt = _render_prompt(
-                self._config.emits.prompt_template,
+                emits.prompt_template,
                 signal=signal,
                 identity=identity,
             )
@@ -186,11 +204,13 @@ class _OrchidYamlTrigger(OrchidTrigger):
             visibility=visibility,
             visibility_user_id=visibility_user_id,
             chat_binding=chat_binding,
-            proactive_chat=self._config.emits.proactive_chat,
+            proactive_chat=emits.proactive_chat,
             target=target,
             pipeline_name=pipeline_name,
             pipeline_input=pipeline_input,
             persist_graph=persist_graph,
+            coding_input=coding_input,
+            coding_run_id=coding_run_id,
         )
 
 
@@ -245,7 +265,8 @@ def build_registry_from_config(
 
     1. Trigger ID uniqueness.
     2. The emit target must exist: ``emits.agent`` in ``known_agents``,
-       or ``emits.pipeline`` in ``known_pipelines``.
+       or ``emits.pipeline`` in ``known_pipelines``.  A coding target has
+       no catalog here; boot checks that a coding runner was injected.
     3. ``when:`` must parse as JMESPath (parse-time only — runtime
        errors against malformed payloads are caught later).
     4. ``act_as_user`` triggers probe ``mint_for_user``: resolvers that
@@ -267,7 +288,11 @@ def build_registry_from_config(
             raise TriggerRegistrationError(f"duplicate trigger id: {cfg.id!r}")
         seen.add(cfg.id)
 
-        if (cfg.emits.pipeline or "").strip():
+        if cfg.emits.coding is not None:
+            # The coding runner is injected at boot; the registry has no
+            # package-specific catalog to validate the target against.
+            pass
+        elif (cfg.emits.pipeline or "").strip():
             if cfg.emits.pipeline not in known_pipelines:
                 raise TriggerRegistrationError(
                     f"trigger {cfg.id!r} targets unknown pipeline "
@@ -505,11 +530,98 @@ def _render_pipeline_input(
         base.update(rendered)
     # The job spec is persisted as JSON: normalize runtime values once here so a
     # non-JSON payload cannot fail later inside the store's encoder.
+    return _normalise_json(base, trigger_id=trigger_id, label="pipeline input")
+
+
+def _render_coding_input(
+    emits: OrchidTriggerEmitConfig,
+    *,
+    trigger_id: str,
+    signal: Signal,
+) -> dict[str, Any]:
+    coding = emits.coding
+    if coding is None:  # pragma: no cover — the caller selects this branch from the same field
+        raise TriggerMatchError(f"trigger {trigger_id!r} has no coding emit block")
+    context = _pipeline_input_context(signal, trigger_id=trigger_id)
+    goal = _resolve_coding_expression(
+        coding.goal_from,
+        context,
+        trigger_id=trigger_id,
+        field="goal_from",
+    )
+    if not isinstance(goal, str):
+        raise TriggerMatchError(
+            f"trigger {trigger_id!r} emits.coding.goal_from {coding.goal_from!r} "
+            f"must resolve to a string, got {type(goal).__name__}"
+        )
+    acceptance: list[str] = []
+    if coding.acceptance_from is not None:
+        value = _resolve_coding_expression(
+            coding.acceptance_from,
+            context,
+            trigger_id=trigger_id,
+            field="acceptance_from",
+        )
+        if not isinstance(value, list) or not all(isinstance(item, str) for item in value):
+            raise TriggerMatchError(
+                f"trigger {trigger_id!r} emits.coding.acceptance_from "
+                f"{coding.acceptance_from!r} must resolve to a list of strings"
+            )
+        acceptance = list(value)
+    return _normalise_json(
+        _coding_input_payload(goal, acceptance, coding.base_ref, signal=signal, trigger_id=trigger_id),
+        trigger_id=trigger_id,
+        label="coding input",
+    )
+
+
+def _coding_input_payload(
+    goal: str,
+    acceptance: list[str],
+    base_ref: str,
+    *,
+    signal: Signal,
+    trigger_id: str,
+) -> dict[str, Any]:
+    # The facade generates the run id and needs the same id back from the signal;
+    # re-deriving one here would split one submission into two run identities.
+    payload: dict[str, Any] = {"goal": goal, "acceptance": acceptance, "base_ref": base_ref}
+    run_id = signal.payload.get("run_id")
+    if run_id is None:
+        return payload
+    if not isinstance(run_id, str) or not run_id.strip():
+        raise TriggerMatchError(
+            f"trigger {trigger_id!r} coding.task.requested payload.run_id must be a non-empty string when present"
+        )
+    payload["run_id"] = run_id
+    return payload
+
+
+def _resolve_coding_expression(
+    expression: str,
+    context: dict[str, Any],
+    *,
+    trigger_id: str,
+    field: str,
+) -> Any:
     try:
-        _reject_nul_text(base)
-        return json.loads(json.dumps(base, ensure_ascii=False, allow_nan=False, default=str))
+        return evaluate(
+            expression,
+            context,
+            path=f"trigger {trigger_id!r} emits.coding.{field}",
+        )
+    except OrchidPipelineMappingError as exc:
+        # A missing or malformed signal path is a runtime trigger failure, not
+        # a pipeline error escaping through the events boundary.
+        raise TriggerMatchError(str(exc)) from exc
+
+
+def _normalise_json(value: dict[str, Any], *, trigger_id: str, label: str) -> dict[str, Any]:
+    try:
+        _reject_nul_text(value)
+        return json.loads(json.dumps(value, ensure_ascii=False, allow_nan=False, default=str))
     except (TypeError, ValueError) as exc:
-        raise TriggerMatchError(f"trigger {trigger_id!r} pipeline input is not JSON-serializable: {exc}") from exc
+        raise TriggerMatchError(f"trigger {trigger_id!r} {label} is not JSON-serializable: {exc}") from exc
 
 
 def _render_prompt(template: str, *, signal: Signal, identity: dict[str, Any]) -> str:

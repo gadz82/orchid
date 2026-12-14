@@ -192,6 +192,25 @@ cd orchid && .venv/bin/python -m pytest tests/pipeline -x
 cd orchid && .venv/bin/python -m pytest tests/events -x
 ```
 
+## Coding Target (orchid-coding)
+
+The coding run mode is a separate package (`workspace-py/orchid-coding`). The `orchid` library only
+carries the additive event/job seams:
+
+- `JobSpec` gains `target` (`agent|pipeline|coding`), `coding_input` and `coding_run_id`; old rows
+  default `target` to `agent`.
+- `OrchidTriggerCodingConfig` validates the optional `emits.coding` payload and derives
+  `target: coding`.
+- The dispatcher accepts `extra_job_runners={"coding": ...}`; the host registers the coding
+  `CodingJobRunner`.
+- `interpolate_env` is a public helper for layered loaders. The coding block stays literal so
+  `${VAR}` survives in host-tool argv.
+- The MCP transport seam test pins HTTP/SSE; an unknown transport is a known v1 xfail
+  (F-CODING-003).
+
+Tests: `tests/events/test_coding_trigger.py`, `tests/events/test_coding_job_target.py`,
+`tests/events/test_coding_run_id_passthrough.py`, `tests/mcp/test_transport_seam.py`.
+
 ## Key Patterns
 
 ### Adding an Agent

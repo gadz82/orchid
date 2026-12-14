@@ -205,10 +205,41 @@ def _validate_input_templates(value: Any, path: str) -> None:
             _validate_input_templates(item, f"{path}[{index}]")
 
 
+# ORCHID-MEM: 01a26996-30fb-7230-820b-f726056717ad — Trigger payload schema for the coding target; additive and strict.
+class OrchidTriggerCodingConfig(BaseModel):
+    """Coding emit target: map a signal into the coding job input.
+
+    The expressions are validated at load but resolved per signal when the job
+    spec is built, so a signal that lacks the mapped value fails the trigger
+    instead of producing an empty task.
+    """
+
+    goal_from: str
+    acceptance_from: str | None = None
+    base_ref: str = "main"
+
+    model_config = ConfigDict(extra="forbid")
+
+    @model_validator(mode="after")
+    def _validate_expressions(self) -> OrchidTriggerCodingConfig:
+        for field_name in ("goal_from", "acceptance_from"):
+            expression = getattr(self, field_name)
+            if expression is None:
+                continue
+            try:
+                validate_expression(expression, path=f"trigger emits.coding.{field_name}")
+            except OrchidPipelineError as exc:
+                raise ValueError(str(exc)) from exc
+        return self
+
+
 class OrchidTriggerEmitConfig(BaseModel):
     agent: str = ""
     prompt_template: str = ""
     pipeline: str | None = None
+    # Coding target: the job input is rendered from the signal at fire time;
+    # the library keeps it a plain dict and never imports the coding package.
+    coding: OrchidTriggerCodingConfig | None = None
     input: dict[str, Any] = Field(default_factory=dict)
     input_from: str | None = None
     persist_graph: bool = False
@@ -237,8 +268,25 @@ class OrchidTriggerEmitConfig(BaseModel):
     def _exactly_one_target(self) -> OrchidTriggerEmitConfig:
         has_agent = bool(self.agent.strip())
         has_pipeline = bool((self.pipeline or "").strip())
+        has_coding = self.coding is not None
+        if has_coding:
+            # The coding target owns the whole emit block: the agent/pipeline
+            # renderers and input overlays would otherwise be silently ignored.
+            if has_agent:
+                raise ValueError("coding triggers must not declare 'agent'")
+            if has_pipeline:
+                raise ValueError("coding triggers must not declare 'pipeline'")
+            if self.prompt_template.strip():
+                raise ValueError("coding triggers must not declare 'prompt_template'")
+            if self.input:
+                raise ValueError("coding triggers must not declare 'input'")
+            if self.input_from is not None:
+                raise ValueError("coding triggers must not declare 'input_from'")
+            if self.persist_graph:
+                raise ValueError("coding triggers must not declare 'persist_graph'")
+            return self
         if has_agent == has_pipeline:
-            raise ValueError("trigger emits must set exactly one of 'agent' or 'pipeline'")
+            raise ValueError("trigger emits must set exactly one of 'agent' or 'pipeline' or 'coding'")
         if has_agent:
             if not self.prompt_template.strip():
                 raise ValueError("agent triggers require a non-empty 'prompt_template'")
@@ -545,6 +593,7 @@ __all__ = [
     "OrchidProcessorConfig",
     "OrchidQueueConfig",
     "OrchidScheduleConfig",
+    "OrchidTriggerCodingConfig",
     "OrchidTriggerConfig",
     "OrchidTriggerEmitConfig",
     "OrchidTriggerMatchConfig",

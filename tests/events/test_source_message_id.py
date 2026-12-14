@@ -163,6 +163,22 @@ def test_latest_human_message_id_returns_none_when_id_missing() -> None:
     assert _latest_human_message_id(state) is None  # type: ignore[arg-type]
 
 
+def test_latest_human_message_id_ignores_a_langchain_generated_id() -> None:
+    # Newer LangChain versions mint an internal ``lc_`` id when the caller does
+    # not set one; it is not the API source message id.
+    state = {
+        "messages": [
+            HumanMessage(content="no id", id="lc_101fb206-3320-43ad-b399-3eddd452221d"),
+        ]
+    }
+    assert _latest_human_message_id(state) is None  # type: ignore[arg-type]
+
+
+def test_latest_human_message_id_keeps_a_caller_assigned_id() -> None:
+    state = {"messages": [HumanMessage(content="with id", id="msg-42")]}
+    assert _latest_human_message_id(state) == "msg-42"  # type: ignore[arg-type]
+
+
 def test_latest_human_message_id_handles_empty_messages() -> None:
     assert _latest_human_message_id({"messages": []}) is None  # type: ignore[arg-type]
     assert _latest_human_message_id({}) is None  # type: ignore[arg-type]
