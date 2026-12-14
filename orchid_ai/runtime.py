@@ -247,7 +247,7 @@ class OrchidRuntime:
         registration_store: OrchidMCPClientRegistrationStore | None = None,
         allowed_passthrough_hosts: list[str] | None = None,
     ) -> OrchidMCPClient:
-        """Create a ``StreamableHttpMCPClient`` from the server config.
+        """Create the configured MCP client (HTTP/SSE or declared stdio).
 
         Override in a subclass to change the default transport / client
         without having to supply a full ``mcp_client_factory`` callable.
@@ -260,6 +260,16 @@ class OrchidRuntime:
             *registration_store* (populated by the API's auth router on
             first Connect click).
         """
+        if server_config.transport == "stdio":
+            from .mcp.stdio_client import MCPStdioClient
+
+            return MCPStdioClient(
+                server_config.command,
+                server_config.env,
+                allow_stdio=server_config.allow_stdio,
+                server_name=server_config.name,
+            )
+
         from .mcp.client import StreamableHttpMCPClient
 
         return StreamableHttpMCPClient(
