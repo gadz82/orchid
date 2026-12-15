@@ -14,6 +14,41 @@
 
 <!-- version list -->
 
+## v1.15.0 (2026-12-15)
+
+### Bug Fixes
+
+- **mcp**: Clear inherited environment for stdio child processes
+  ([`1c53d57`](https://github.com/gadz82/orchid/commit/1c53d5739d3f33d5215776d83f1bb06a3d05deab))
+
+- **mcp**: Cover stdio lifecycle and tighten transport schema
+  ([`bca4e67`](https://github.com/gadz82/orchid/commit/bca4e67d4539b89fb87f6373ee97f7c5173d14dd))
+
+- **mcp**: Refuse bare stdio executables without a declared PATH
+  ([`4d87206`](https://github.com/gadz82/orchid/commit/4d87206a6e88c67550f1a5711bd8b1f8be8b1638))
+
+- **mcp**: Reject relative stdio executable paths
+  ([`502415c`](https://github.com/gadz82/orchid/commit/502415c87f483481cf97a661bb886990289741ba))
+
+- **mcp**: Validate env names and honor declared PATH
+  ([`0682bea`](https://github.com/gadz82/orchid/commit/0682bea3896d144c423d38c13e87a1d4af686762))
+
+### Documentation
+
+- **context**: Record orchid-coding v1 loading, MCP router and facade guidance
+  ([`84d34fa`](https://github.com/gadz82/orchid/commit/84d34fa302ca1bca688fde06122b71fa5cc014b6))
+
+### Features
+
+- **mcp**: Add the declared stdio transport
+  ([`022903d`](https://github.com/gadz82/orchid/commit/022903d04516e3c909fbec8f03a3f483c6418485))
+
+### Testing
+
+- **mcp**: Cover command validation and mcp 1.x server compatibility
+  ([`1f989aa`](https://github.com/gadz82/orchid/commit/1f989aaa3c13d731049200bd16047ed915da4e5e))
+
+
 ## v1.14.0 (2026-12-14)
 
 ### Bug Fixes
