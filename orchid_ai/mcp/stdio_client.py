@@ -55,6 +55,7 @@ class MCPStdioClient(StreamableHttpMCPClient):
         self._command = argv
         self._env = _validate_env(env)
         self._host_env = _validate_env(host_env) if host_env is not None else {}
+        self._executable = _resolve_declared_executable(argv[0], self._env)
         self._timeout = timeout
         super().__init__("", server_type="local", transport="stdio", server_name=server_name, auth_mode="none")
 
@@ -76,13 +77,7 @@ class MCPStdioClient(StreamableHttpMCPClient):
         # The SDK merges process defaults (HOME/PATH/USER/...) with server.env;
         # wrapping in `env -i` clears those defaults so the child sees only the
         # declared variables (or the explicit host_env needed by a launcher).
-        declared_path = self._env.get("PATH")
-        if "/" in self._command[0] or (os.altsep and os.altsep in self._command[0]):
-            executable = self._command[0]
-        else:
-            executable = shutil.which(self._command[0], path=declared_path) or (
-                self._command[0] if declared_path is None else _missing_executable(self._command[0], declared_path)
-            )
+        executable = self._executable
         env_binary = shutil.which("env") or "/usr/bin/env"
         wrapper_env = dict(self._env)
         wrapper_env.update(self._host_env)
@@ -123,5 +118,21 @@ def _validate_env(env: Mapping[str, str] | None) -> dict[str, str]:
     return result
 
 
-def _missing_executable(command: str, path: str) -> str:
-    raise FileNotFoundError(f"stdio executable {command!r} was not found in declared PATH {path!r}")
+def _resolve_declared_executable(command: str, env: Mapping[str, str]) -> str:
+    if os.path.isabs(command):
+        return command
+    if "/" in command or (os.altsep and os.altsep in command):
+        raise ValueError(
+            f"stdio executable {command!r} must be an absolute path or declare env.PATH; "
+            "relative paths are never resolved"
+        )
+    declared_path = env.get("PATH")
+    if declared_path is None:
+        raise ValueError(
+            f"stdio executable {command!r} must be an absolute path or declare env.PATH; "
+            "host PATH is never used for dynamic discovery"
+        )
+    executable = shutil.which(command, path=declared_path)
+    if executable is None:
+        raise FileNotFoundError(f"stdio executable {command!r} was not found in declared PATH {declared_path!r}")
+    return executable

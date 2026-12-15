@@ -119,14 +119,15 @@ class TestConfigTransport:
         config = OrchidMCPServerConfig(
             name="local",
             transport="stdio",
-            command=["python", "-m", "server"],
+            command=["sh", "-m", "server"],
+            env={"PATH": "/bin:/usr/bin"},
             allow_stdio=True,
         )
 
         client = OrchidRuntime.default_mcp_client_factory(config)
 
         assert isinstance(client, MCPStdioClient)
-        assert client.command == ("python", "-m", "server")
+        assert client.command == ("sh", "-m", "server")
 
     def test_stdio_is_refused_without_the_explicit_allow(self) -> None:
         config = OrchidMCPServerConfig(name="local", transport="stdio", command=["python", "-m", "server"])
