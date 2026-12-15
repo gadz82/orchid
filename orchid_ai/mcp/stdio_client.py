@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
 
@@ -67,10 +68,19 @@ class MCPStdioClient(StreamableHttpMCPClient):
 
         del auth  # stdio is a local process and has no HTTP bearer token
         effective_timeout = self._timeout if timeout is None else timeout
+        # The SDK merges process defaults (HOME/PATH/USER/...) with server.env;
+        # wrapping in `env -i` clears those defaults so the child sees only the
+        # declared variables.
+        executable = shutil.which(self._command[0]) or self._command[0]
+        env_binary = shutil.which("env") or "/usr/bin/env"
+        for key, value in self._env.items():
+            if not key or "=" in key or "\x00" in key or "\x00" in value:
+                raise ValueError(f"invalid stdio environment entry {key!r}")
+        wrapper = [env_binary, "-i", *[f"{key}={value}" for key, value in sorted(self._env.items())]]
         params = StdioServerParameters(
-            command=self._command[0],
-            args=list(self._command[1:]),
-            env=self._env or None,
+            command=wrapper[0],
+            args=[*wrapper[1:], executable, *self._command[1:]],
+            env=None,
         )
         async with asyncio.timeout(effective_timeout):
             # ``stdio_client`` needs a file object with a descriptor; opening

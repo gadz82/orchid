@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import sys
@@ -73,6 +74,29 @@ mcp = MCPServer("env")
 def has_secret() -> str:
     value = os.environ.get("ORCHID_STDIO_TEST", "")
     return "yes" if value == "stdio-env-secret-value" else "no"
+
+
+mcp.run(transport="stdio")
+"""
+
+SERVER_DUMP_ENV = """\
+import json
+import os
+import sys
+try:
+    from mcp.server.mcpserver import MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer
+
+with open(sys.argv[1], "w", encoding="utf-8") as handle:
+    json.dump(sorted(os.environ), handle)
+
+mcp = MCPServer("envdump")
+
+
+@mcp.tool()
+def ping() -> str:
+    return "pong"
 
 
 mcp.run(transport="stdio")
@@ -174,3 +198,20 @@ async def test_a_timed_out_tool_stops_the_child(tmp_path: Path) -> None:
     pid = int(pid_file.read_text(encoding="utf-8"))
     with pytest.raises(ProcessLookupError):
         os.kill(pid, 0)
+
+
+@pytest.mark.asyncio
+async def test_the_child_inherits_no_undeclared_environment_values(tmp_path: Path) -> None:
+    env_file = tmp_path / "env.json"
+    client = MCPStdioClient(
+        [sys.executable, "-c", SERVER_DUMP_ENV, str(env_file)],
+        {"ORCHID_STDIO_TEST": "declared-only"},
+        allow_stdio=True,
+    )
+
+    tools = await client.list_tools(_auth())
+
+    assert [tool["name"] for tool in tools] == ["ping"]
+    keys = set(json.loads(env_file.read_text(encoding="utf-8")))
+    assert "ORCHID_STDIO_TEST" in keys
+    assert not {"HOME", "PATH", "USER", "SHELL", "TERM", "LOGNAME"} & keys
