@@ -215,3 +215,41 @@ async def test_the_child_inherits_no_undeclared_environment_values(tmp_path: Pat
     keys = set(json.loads(env_file.read_text(encoding="utf-8")))
     assert "ORCHID_STDIO_TEST" in keys
     assert not {"HOME", "PATH", "USER", "SHELL", "TERM", "LOGNAME"} & keys
+
+
+@pytest.mark.asyncio
+async def test_declared_path_selects_the_executable_and_invalid_env_names_are_refused(tmp_path: Path) -> None:
+    from orchid_ai.mcp import MCPStdioClient as Client
+
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    executable = bindir / "mcp-python"
+    executable.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+    executable.chmod(0o755)
+    script = tmp_path / "server.py"
+    script.write_text(
+        "import os\n"
+        "try:\n"
+        "    from mcp.server.mcpserver import MCPServer\n"
+        "except ImportError:\n"
+        "    from mcp.server.fastmcp import FastMCP as MCPServer\n"
+        "mcp = MCPServer('echo')\n"
+        "@mcp.tool()\n"
+        "def where() -> str:\n"
+        "    return os.environ.get('WHERE', 'missing')\n"
+        "mcp.run(transport='stdio')\n",
+        encoding="utf-8",
+    )
+    client = Client(
+        ["mcp-python", str(script)],
+        {"PATH": str(bindir), "WHERE": "declared-path"},
+        allow_stdio=True,
+    )
+
+    result = await client.call_tool("where", {}, _auth())
+
+    assert result.content == [{"type": "text", "text": "declared-path"}]
+    with pytest.raises(ValueError, match="environment variable name"):
+        Client([sys.executable, "-c", SERVER], {"-i": "x"}, allow_stdio=True)
+    with pytest.raises(ValueError, match="environment variable name"):
+        Client([sys.executable, "-c", SERVER], {"BAD KEY": "x"}, allow_stdio=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
@@ -188,6 +189,11 @@ class OrchidMCPServerConfig(BaseModel):
         transport = info.data.get("transport", "streamable_http")
         if transport != "stdio" and value:
             raise ValueError("env is only valid for stdio servers")
+        for key, item in value.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                raise ValueError(f"stdio env variable name {key!r} is not a valid environment variable name")
+            if "\x00" in item:
+                raise ValueError(f"stdio env variable {key!r} must not contain NUL bytes")
         return value
 
     @field_validator("allow_stdio")

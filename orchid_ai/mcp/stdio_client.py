@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import re
 import shutil
 from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
@@ -25,6 +26,8 @@ from .client import StreamableHttpMCPClient
 from .errors import MCPStdioRefusedError
 
 __all__ = ["MCPStdioClient"]
+
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 
 # ORCHID-MEM: 01a274a6-d0a2-7e06-ab3c-c5bb4dd61251 — Declared stdio MCP transport with explicit allow, bounded stderr and the shared client contract.
@@ -39,6 +42,7 @@ class MCPStdioClient(StreamableHttpMCPClient):
         allow_stdio: bool = False,
         server_name: str = "stdio",
         timeout: float = 30.0,
+        host_env: Mapping[str, str] | None = None,
     ) -> None:
         if not allow_stdio:
             raise MCPStdioRefusedError(
@@ -49,7 +53,8 @@ class MCPStdioClient(StreamableHttpMCPClient):
         if not argv or any(not part or "\x00" in part for part in argv):
             raise ValueError("stdio command must be a non-empty sequence without NUL bytes")
         self._command = argv
-        self._env = {str(key): str(value) for key, value in (env or {}).items()}
+        self._env = _validate_env(env)
+        self._host_env = _validate_env(host_env) if host_env is not None else {}
         self._timeout = timeout
         super().__init__("", server_type="local", transport="stdio", server_name=server_name, auth_mode="none")
 
@@ -70,13 +75,18 @@ class MCPStdioClient(StreamableHttpMCPClient):
         effective_timeout = self._timeout if timeout is None else timeout
         # The SDK merges process defaults (HOME/PATH/USER/...) with server.env;
         # wrapping in `env -i` clears those defaults so the child sees only the
-        # declared variables.
-        executable = shutil.which(self._command[0]) or self._command[0]
+        # declared variables (or the explicit host_env needed by a launcher).
+        declared_path = self._env.get("PATH")
+        if "/" in self._command[0] or (os.altsep and os.altsep in self._command[0]):
+            executable = self._command[0]
+        else:
+            executable = shutil.which(self._command[0], path=declared_path) or (
+                self._command[0] if declared_path is None else _missing_executable(self._command[0], declared_path)
+            )
         env_binary = shutil.which("env") or "/usr/bin/env"
-        for key, value in self._env.items():
-            if not key or "=" in key or "\x00" in key or "\x00" in value:
-                raise ValueError(f"invalid stdio environment entry {key!r}")
-        wrapper = [env_binary, "-i", *[f"{key}={value}" for key, value in sorted(self._env.items())]]
+        wrapper_env = dict(self._env)
+        wrapper_env.update(self._host_env)
+        wrapper = [env_binary, "-i", *[f"{key}={value}" for key, value in sorted(wrapper_env.items())]]
         params = StdioServerParameters(
             command=wrapper[0],
             args=[*wrapper[1:], executable, *self._command[1:]],
@@ -98,3 +108,20 @@ class MCPStdioClient(StreamableHttpMCPClient):
 
         del auth
         return {}
+
+
+def _validate_env(env: Mapping[str, str] | None) -> dict[str, str]:
+    result: dict[str, str] = {}
+    for key, value in (env or {}).items():
+        key_text = str(key)
+        value_text = str(value)
+        if not _ENV_NAME.fullmatch(key_text):
+            raise ValueError(f"invalid stdio environment variable name {key_text!r}")
+        if "\x00" in value_text:
+            raise ValueError(f"stdio environment variable {key_text!r} contains a NUL byte")
+        result[key_text] = value_text
+    return result
+
+
+def _missing_executable(command: str, path: str) -> str:
+    raise FileNotFoundError(f"stdio executable {command!r} was not found in declared PATH {path!r}")
