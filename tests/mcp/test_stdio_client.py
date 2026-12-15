@@ -253,3 +253,12 @@ async def test_declared_path_selects_the_executable_and_invalid_env_names_are_re
         Client([sys.executable, "-c", SERVER], {"-i": "x"}, allow_stdio=True)
     with pytest.raises(ValueError, match="environment variable name"):
         Client([sys.executable, "-c", SERVER], {"BAD KEY": "x"}, allow_stdio=True)
+
+
+def test_bare_executable_requires_a_declared_path_and_is_resolved_only_from_it(tmp_path: Path) -> None:
+    from orchid_ai.mcp import MCPStdioClient as Client
+
+    with pytest.raises(ValueError, match="declare env.PATH"):
+        Client(["definitely-not-a-host-command"], allow_stdio=True)
+    with pytest.raises(FileNotFoundError, match="declared PATH"):
+        Client(["definitely-not-a-host-command"], {"PATH": str(tmp_path)}, allow_stdio=True)
