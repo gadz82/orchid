@@ -262,3 +262,5 @@ def test_bare_executable_requires_a_declared_path_and_is_resolved_only_from_it(t
         Client(["definitely-not-a-host-command"], allow_stdio=True)
     with pytest.raises(FileNotFoundError, match="declared PATH"):
         Client(["definitely-not-a-host-command"], {"PATH": str(tmp_path)}, allow_stdio=True)
+    with pytest.raises(ValueError, match="absolute path"):
+        Client(["./relative-tool"], allow_stdio=True)

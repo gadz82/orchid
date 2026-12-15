@@ -119,8 +119,13 @@ def _validate_env(env: Mapping[str, str] | None) -> dict[str, str]:
 
 
 def _resolve_declared_executable(command: str, env: Mapping[str, str]) -> str:
-    if "/" in command or (os.altsep and os.altsep in command):
+    if os.path.isabs(command):
         return command
+    if "/" in command or (os.altsep and os.altsep in command):
+        raise ValueError(
+            f"stdio executable {command!r} must be an absolute path or declare env.PATH; "
+            "relative paths are never resolved"
+        )
     declared_path = env.get("PATH")
     if declared_path is None:
         raise ValueError(
