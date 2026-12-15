@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .schema_rag import OrchidRAGConfig
 
@@ -130,12 +131,15 @@ class OrchidMCPServerConfig(BaseModel):
     are rejected (``extra="forbid"``) so typos surface immediately.
     """
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", validate_default=True)
 
     name: str
     type: Literal["local", "remote"] = "local"
-    transport: Literal["streamable_http", "sse"] = "streamable_http"
-    url: str  # supports ${ENV_VAR} interpolation (resolved by loader)
+    transport: Literal["streamable_http", "sse", "stdio"] = "streamable_http"
+    url: str = ""  # supports ${ENV_VAR} interpolation (resolved by loader)
+    command: list[str] = Field(default_factory=list)  # stdio only
+    env: dict[str, str] = Field(default_factory=dict)  # stdio only
+    allow_stdio: bool = False
     auth: OrchidMCPAuthConfig = Field(default_factory=OrchidMCPAuthConfig)
     tools: list[OrchidToolConfig] = Field(default_factory=list)
     prompts: list[str] = Field(default_factory=list)  # prompt names to load (or "*")
@@ -156,6 +160,57 @@ class OrchidMCPServerConfig(BaseModel):
     def discover_all(self) -> bool:
         """True when ALL capabilities (tools + prompts + resources) are wildcarded."""
         return self.discover_all_tools and self.discover_all_prompts and self.discover_all_resources
+
+    @field_validator("url")
+    @classmethod
+    def _validate_url_for_transport(cls, value: str, info: Any) -> str:
+        transport = info.data.get("transport", "streamable_http")
+        if transport == "stdio":
+            if value:
+                raise ValueError("stdio servers must not set url")
+        elif not value:
+            raise ValueError(f"{transport} servers require url")
+        return value
+
+    @field_validator("command")
+    @classmethod
+    def _validate_command_for_transport(cls, value: list[str], info: Any) -> list[str]:
+        transport = info.data.get("transport", "streamable_http")
+        if transport == "stdio":
+            if not value or any(not item or "\x00" in item for item in value):
+                raise ValueError("stdio servers require a non-empty command with no NUL bytes")
+        elif value:
+            raise ValueError("command is only valid for stdio servers")
+        return value
+
+    @field_validator("env")
+    @classmethod
+    def _validate_env_for_transport(cls, value: dict[str, str], info: Any) -> dict[str, str]:
+        transport = info.data.get("transport", "streamable_http")
+        if transport != "stdio" and value:
+            raise ValueError("env is only valid for stdio servers")
+        for key, item in value.items():
+            if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", key):
+                raise ValueError(f"stdio env variable name {key!r} is not a valid environment variable name")
+            if "\x00" in item:
+                raise ValueError(f"stdio env variable {key!r} must not contain NUL bytes")
+        return value
+
+    @field_validator("allow_stdio")
+    @classmethod
+    def _validate_allow_stdio_for_transport(cls, value: bool, info: Any) -> bool:
+        transport = info.data.get("transport", "streamable_http")
+        if transport != "stdio" and value:
+            raise ValueError("allow_stdio is only valid for stdio servers")
+        return value
+
+    @field_validator("auth")
+    @classmethod
+    def _validate_auth_for_transport(cls, value: OrchidMCPAuthConfig, info: Any) -> OrchidMCPAuthConfig:
+        transport = info.data.get("transport", "streamable_http")
+        if transport == "stdio" and value.mode != "none":
+            raise ValueError("stdio servers do not use HTTP auth; set auth.mode to 'none'")
+        return value
 
     @model_validator(mode="before")
     @classmethod

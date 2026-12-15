@@ -33,6 +33,7 @@ except ImportError:
 
 from ..core.mcp import OrchidCacheableMCPClient, OrchidMCPToolResult
 from ..core.state import OrchidAuthContext
+from .errors import MCPTransportError
 
 logger = logging.getLogger(__name__)
 
@@ -431,6 +432,10 @@ class StreamableHttpMCPClient(OrchidCacheableMCPClient):
         """Open a transport connection and yield an initialized ClientSession."""
         import asyncio
 
+        if self._transport not in {"streamable_http", "sse"}:
+            raise MCPTransportError(
+                f"unsupported MCP transport {self._transport!r}; expected 'streamable_http' or 'sse'"
+            )
         headers = await self._resolve_auth_headers(auth)
 
         async with asyncio.timeout(timeout):

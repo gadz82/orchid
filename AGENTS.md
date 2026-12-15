@@ -53,8 +53,9 @@ orchid/
       mcp_client_registration_factory.py
       mcp_gateway_state_factory.py    build_mcp_gateway_state_store()
       migrations/runner.py            OrchidMigrationRunner ABC + discover_migrations()
-    mcp/                  StreamableHttpMCPClient + OrchidMCPAuthRegistry
+    mcp/                  StreamableHttpMCPClient + Orchestration stdio client + auth registry
       client.py           StreamableHttpMCPClient (dual-mode: none/passthrough/oauth)
+      stdio_client.py     MCPStdioClient (declared stdio, strict env -i, declared PATH only)
       auth_registry.py    OrchidMCPAuthRegistry — scans config for OAuth-requiring servers
     llm_factory.py        build_chat_model() — provider-first, ChatLiteLLM fallback
     utils.py              import_class() shared utility
@@ -205,7 +206,10 @@ carries the additive event/job seams:
   `CodingJobRunner`.
 - `interpolate_env` is a public helper for layered loaders. The coding block stays literal so
   `${VAR}` survives in host-tool argv.
-- The MCP transport seam test pins HTTP/SSE; an unknown transport is a known v1 xfail
+- The MCP transport seam test pins HTTP/SSE and declared stdio; an unknown transport raises a
+  typed `MCPTransportError` (`mcp_transport_invalid`). Stdio children run under `env -i` with only
+  declared variables; a bare executable requires declared `env.PATH` (relative paths and host PATH
+  discovery are refused), and launcher-only `host_env` is supported for Docker exec wrappers.
   (F-CODING-003).
 
 Tests: `tests/events/test_coding_trigger.py`, `tests/events/test_coding_job_target.py`,
